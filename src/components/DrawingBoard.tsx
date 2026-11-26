@@ -188,9 +188,10 @@ export function DrawingBoard({ view, session }: { view: RoomSnapshot; session: R
         <div><h2 id="board-title">{title}</h2><p className="detail">{info}</p></div>
         {playing && <span className={'clock' + ((view.remaining ?? 0) <= 10 ? ' low' : '')}>{view.remaining} 秒</span>}
       </div>
-      <div className="paper">
+      <div className={writable ? 'paper writable' : 'paper'}
+        onContextMenu={(event) => { if (writable) event.preventDefault() }}>
         <canvas ref={canvas} id="canvas" width={1080} height={720} aria-label="共享画板"
-          tabIndex={writable ? 0 : undefined}
+          tabIndex={writable ? 0 : undefined} draggable={false}
           className={writable ? 'writable' : ''} onPointerDown={start} onPointerMove={move} onPointerUp={end}
           onPointerCancel={end} onLostPointerCapture={end} />
         {view.phase === 'lobby' && (
