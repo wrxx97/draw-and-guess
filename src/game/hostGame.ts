@@ -1,4 +1,4 @@
-import { BUILT_IN_WORDS, MAX_PLAYERS, ROUND_SECONDS } from './constants'
+import { BUILT_IN_WORDS, DEFAULT_ROUND_SECONDS, MAX_PLAYERS, ROUND_DURATIONS } from './constants'
 import { sameRound } from './protocol'
 import type { DrawEvent, GuessEntry, GuessMessage, Player, RoomSnapshot } from './protocol'
 
@@ -20,6 +20,7 @@ export class HostGame {
   private deck: string[] = []
   private entries: GuessEntry[] = []
   private deadline = 0
+  private roundSeconds = DEFAULT_ROUND_SECONDS
   private reason = ''
   phase: RoomSnapshot['phase'] = 'lobby'
 
@@ -49,6 +50,13 @@ export class HostGame {
     if (this.phase === 'play' && (id === this.drawer || this.everyoneGuessed())) {
       this.finish(player.name + ' 已离开。')
     }
+  }
+
+  setRoundSeconds(seconds: number): boolean {
+    if ((this.phase !== 'lobby' && this.phase !== 'finished') || !ROUND_DURATIONS.includes(seconds)
+      || seconds === this.roundSeconds) return false
+    this.roundSeconds = seconds
+    return true
   }
 
   start(words: readonly string[] = BUILT_IN_WORDS): boolean {
@@ -111,6 +119,7 @@ export class HostGame {
       players: [...this.players.values()].map((player) => ({ ...player })),
       entries: this.entries,
       reason: this.reason,
+      roundSeconds: this.roundSeconds,
       remaining: this.phase === 'play' ? this.remainingTime() : null,
       clue: this.word.length,
       word: this.phase === 'reveal' || (this.phase === 'play' && this.drawer === id) ? this.word : '',
@@ -131,7 +140,7 @@ export class HostGame {
     this.entries = []
     this.reason = ''
     this.phase = 'play'
-    this.deadline = this.now() + ROUND_SECONDS * 1000
+    this.deadline = this.now() + this.roundSeconds * 1000
   }
 
   private everyoneGuessed(): boolean {

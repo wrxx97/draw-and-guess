@@ -1,6 +1,8 @@
 import * as z from 'zod'
-import { INKS, MAX_PLAYERS, ROUND_SECONDS } from './constants'
+import { INKS, MAX_PLAYERS, ROUND_DURATIONS } from './constants'
 
+const LEGACY_ROUND_SECONDS = 60
+const maxRoundSeconds = ROUND_DURATIONS[ROUND_DURATIONS.length - 1]
 const playerId = z.string().min(1).max(64)
 const round = { gameId: z.int().nonnegative(), turn: z.int().min(0).max(MAX_PLAYERS) }
 
@@ -33,10 +35,12 @@ const snapshot = z.object({
   players: z.array(player).min(1).max(MAX_PLAYERS),
   entries: z.array(entry).max(40),
   reason: z.string().max(120),
-  remaining: z.int().min(0).max(ROUND_SECONDS).nullable(),
+  roundSeconds: z.int().min(ROUND_DURATIONS[0]).max(maxRoundSeconds).default(LEGACY_ROUND_SECONDS),
+  remaining: z.int().min(0).max(maxRoundSeconds).nullable(),
+  roundRemaining: z.int().min(0).max(maxRoundSeconds).optional(),
   clue: z.int().min(0).max(24),
   word: z.string().max(24),
-})
+}).transform(({ roundRemaining, ...state }) => ({ ...state, remaining: roundRemaining ?? state.remaining }))
 
 const clientMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('hello'), name: z.string().max(128) }),
@@ -74,6 +78,15 @@ function parseWire<S extends z.ZodType>(schema: S, data: unknown): z.output<S> |
 
 export const decodeClient = (data: unknown) => parseWire(clientMessage, data)
 export const decodeHost = (data: unknown) => parseWire(hostMessage, data)
+
+export function encodeRoomMessage(message: ClientMessage | HostMessage): string {
+  if (message.type !== 'state' || message.state.remaining === null || message.state.remaining <= LEGACY_ROUND_SECONDS) {
+    return JSON.stringify(message)
+  }
+  // Older clients reject countdown values above 60. New clients read the full countdown.
+  const state = { ...message.state, remaining: LEGACY_ROUND_SECONDS, roundRemaining: message.state.remaining }
+  return JSON.stringify({ ...message, state })
+}
 
 export function sameRound(event: RoundIdentity, state: RoundIdentity | null): boolean {
   return state !== null && event.gameId === state.gameId && event.turn === state.turn

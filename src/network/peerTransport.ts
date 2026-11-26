@@ -1,5 +1,6 @@
 import { Peer } from 'peerjs'
 import type { DataConnection } from 'peerjs'
+import { encodeRoomMessage } from '../game/protocol'
 import type { ClientMessage, HostMessage } from '../game/protocol'
 
 const alphabet = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'
@@ -92,7 +93,7 @@ export class PeerLink {
   send(message: ClientMessage | HostMessage): void {
     if (this.closed || !this.channel.open) return
     try {
-      this.channel.send(JSON.stringify(message))
+      this.channel.send(encodeRoomMessage(message))
     } catch {
       queueMicrotask(() => this.fail('连接无法继续发送数据，请重新加入。'))
     }

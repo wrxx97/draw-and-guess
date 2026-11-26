@@ -92,6 +92,10 @@ export class RoomSession {
     if (this.game?.start(words)) this.publish()
   }
 
+  setRoundSeconds(seconds: number): void {
+    if (this.game?.setRoundSeconds(seconds)) this.publish()
+  }
+
   guess(input: string): boolean {
     const { view } = this.store.getState()
     const text = input.trim().slice(0, 48)

@@ -1,6 +1,15 @@
 export const MAX_PLAYERS = 8
-export const ROUND_SECONDS = 60
+export const ROUND_DURATIONS: readonly number[] = [30, 60, 90, 120, 180, 240, 300]
+export const DEFAULT_ROUND_SECONDS = 120
 export const REVEAL_MS = 4400
+
+export function formatRoundDuration(seconds: number): string {
+  const minutes = Math.floor(seconds / 60)
+  const remainder = seconds % 60
+  if (!minutes) return remainder + ' 秒'
+  if (!remainder) return minutes + ' 分钟'
+  return minutes + ' 分 ' + remainder + ' 秒'
+}
 
 export const INKS = [
   { name: '墨黑', color: '#22223e' },

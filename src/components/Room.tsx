@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import type { WordBank } from '../ai/wordBank'
-import { MAX_PLAYERS } from '../game/constants'
+import { formatRoundDuration, MAX_PLAYERS, ROUND_DURATIONS } from '../game/constants'
 import type { RoomSnapshot } from '../game/protocol'
 import type { RoomSession } from '../game/roomSession'
 import { DrawingBoard } from './DrawingBoard'
@@ -86,6 +86,7 @@ export function Room({ view, host, roomCode, signalStatus, bank, session, openWo
   const codeField = useRef<HTMLInputElement>(null)
   const [copyStatus, setCopyStatus] = useState('')
   const open = host && (view.phase === 'lobby' || view.phase === 'finished')
+  const answer = view.phase === 'reveal' ? view.word : ''
   const status = view.phase === 'lobby'
     ? (view.players.length < 2 ? '至少两位玩家才能开始。' : '玩家已连接，等待房主开始。')
     : view.phase === 'finished' ? '本局已结束。' : '第 ' + (view.turn + 1) + ' / ' + view.total + ' 轮'
@@ -103,6 +104,14 @@ export function Room({ view, host, roomCode, signalStatus, bank, session, openWo
 
   return (
     <section aria-labelledby="room-title">
+      <div className={answer ? 'round-answer' : 'visually-hidden'} role="status" aria-atomic="true">
+        {answer && (
+          <>
+            <p>第 {view.turn + 1} 轮答案</p>
+            <strong>{answer}</strong>
+          </>
+        )}
+      </div>
       <div className="room-top">
         <div>
           <h1 id="room-title">朋友房间</h1>
@@ -117,6 +126,13 @@ export function Room({ view, host, roomCode, signalStatus, bank, session, openWo
               <label htmlFor="room-code">房间码</label>
               <input id="room-code" ref={codeField} value={roomCode} readOnly spellCheck={false} />
               <button className="btn small" type="button" onClick={copyRoomCode}>复制</button>
+            </div>
+            <div className="round-duration">
+              <label htmlFor="round-duration">每轮时长</label>
+              <select id="round-duration" value={view.roundSeconds}
+                onChange={(event) => session.setRoundSeconds(Number(event.target.value))}>
+                {ROUND_DURATIONS.map((seconds) => <option key={seconds} value={seconds}>{formatRoundDuration(seconds)}</option>)}
+              </select>
             </div>
             <button className="btn" type="button" aria-haspopup="dialog" onClick={openWordBank}>AI 主题词库</button>
             <button className="btn primary" type="button" disabled={view.players.length < 2}

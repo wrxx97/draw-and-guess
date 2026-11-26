@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties, KeyboardEvent, PointerEvent } from 'react'
-import { INKS, ROUND_SECONDS } from '../game/constants'
+import { formatRoundDuration, INKS } from '../game/constants'
 import { DrawingHistory } from '../game/drawingHistory'
 import type { DrawEvent, RoomSnapshot } from '../game/protocol'
 import type { RoomSession } from '../game/roomSession'
@@ -59,7 +59,8 @@ export function DrawingBoard({ view, session }: { view: RoomSnapshot; session: R
   const [historyState, setHistoryState] = useState({ round: '', undo: false, redo: false, clear: false })
   const ink = brush.round === roundKey ? brush.ink : 0
   const playing = view.phase === 'play'
-  const writable = playing && view.you === view.drawer && (view.remaining ?? 0) > 0
+  const remaining = view.remaining ?? 0
+  const writable = playing && view.you === view.drawer && remaining > 0
   const drawer = view.players.find(({ id }) => id === view.drawer)?.name ?? '画手'
 
   const stop = useCallback(() => {
@@ -181,12 +182,17 @@ export function DrawingBoard({ view, session }: { view: RoomSnapshot; session: R
     : view.phase === 'reveal' ? '答案是「' + view.word + '」' : view.phase === 'finished' ? '游戏结果' : '画板'
   const info = playing ? (writable ? '用图画给朋友提示。' : '提示 · ' + view.clue + ' 个字')
     : view.phase === 'reveal' ? view.reason + ' 即将进入下一轮。' : ''
+  const countdown = Math.floor(remaining / 60) + ':' + String(remaining % 60).padStart(2, '0')
 
   return (
     <section className="board card" aria-labelledby="board-title" onKeyDown={handleHistoryShortcut}>
       <div className="board-head">
         <div><h2 id="board-title">{title}</h2><p className="detail">{info}</p></div>
-        {playing && <span className={'clock' + ((view.remaining ?? 0) <= 10 ? ' low' : '')}>{view.remaining} 秒</span>}
+        {playing && (
+          <span className={'clock' + (remaining <= 10 ? ' low' : '')} role="timer" aria-label="剩余时间">
+            {countdown}
+          </span>
+        )}
       </div>
       <div className={writable ? 'paper writable' : 'paper'}
         onContextMenu={(event) => { if (writable) event.preventDefault() }}>
@@ -197,7 +203,7 @@ export function DrawingBoard({ view, session }: { view: RoomSnapshot; session: R
         {view.phase === 'lobby' && (
           <div className="board-message">
             <h3>{view.players.length < 2 ? '等待好友加入' : '准备好就开画'}</h3>
-            <p className="detail">每人轮流画一次，每轮限时 {ROUND_SECONDS} 秒。</p>
+            <p className="detail">每人轮流画一次，每轮限时 {formatRoundDuration(view.roundSeconds)}。</p>
           </div>
         )}
         {view.phase === 'finished' && (
