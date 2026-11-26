@@ -41,7 +41,7 @@ export function cleanTopic(value: string): string {
   return value.trim().normalize('NFKC').replace(/\s+/gu, ' ')
 }
 
-function cleanWords(entries: unknown[]): string[] {
+export function cleanWords(entries: unknown[]): string[] {
   const words = new Set<string>()
   for (const entry of entries) {
     if (typeof entry !== 'string' || entry.length > 32) continue

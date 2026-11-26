@@ -1,13 +1,15 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
-import type { CSSProperties, PointerEvent } from 'react'
+import type { CSSProperties, KeyboardEvent, PointerEvent } from 'react'
 import { INKS, ROUND_SECONDS } from '../game/constants'
+import { DrawingHistory } from '../game/drawingHistory'
 import type { DrawEvent, RoomSnapshot } from '../game/protocol'
 import type { RoomSession } from '../game/roomSession'
 
 interface ActiveStroke {
   pointer: number
   ink: number
-  points: number[]
+  path: number[]
+  pending: number[]
 }
 
 function paint(canvas: HTMLCanvasElement, event: DrawEvent) {
@@ -50,8 +52,11 @@ export function DrawingBoard({ view, session }: { view: RoomSnapshot; session: R
   const active = useRef<ActiveStroke | null>(null)
   const frame = useRef<number | null>(null)
   const paintedRound = useRef('')
+  const [history] = useState(() => new DrawingHistory())
   const roundKey = view.gameId + '/' + view.turn
   const [brush, setBrush] = useState({ round: roundKey, ink: 0 })
+  const [strokeActive, setStrokeActive] = useState(false)
+  const [historyState, setHistoryState] = useState({ round: '', undo: false, redo: false, clear: false })
   const ink = brush.round === roundKey ? brush.ink : 0
   const playing = view.phase === 'play'
   const writable = playing && view.you === view.drawer && (view.remaining ?? 0) > 0
@@ -62,6 +67,7 @@ export function DrawingBoard({ view, session }: { view: RoomSnapshot; session: R
     frame.current = null
     const stroke = active.current
     active.current = null
+    if (stroke) setStrokeActive(false)
     if (stroke && canvas.current?.hasPointerCapture(stroke.pointer)) {
       canvas.current.releasePointerCapture(stroke.pointer)
     }
@@ -77,9 +83,10 @@ export function DrawingBoard({ view, session }: { view: RoomSnapshot; session: R
   }, [])
 
   useLayoutEffect(() => {
+    history.reset()
     ensureSurface(roundKey)
     return stop
-  }, [ensureSurface, roundKey, stop])
+  }, [ensureSurface, history, roundKey, stop])
 
   useLayoutEffect(() => {
     if (!writable) stop()
@@ -94,21 +101,33 @@ export function DrawingBoard({ view, session }: { view: RoomSnapshot; session: R
     session.draw({ type: 'stroke', gameId: view.gameId, turn: view.turn, ink: stroke.ink, points })
   }
 
+  function updateHistoryControls() {
+    setHistoryState({ round: roundKey, undo: history.canUndo, redo: history.canRedo, clear: history.canClear })
+  }
+
   function flush() {
     frame.current = null
     const stroke = active.current
-    if (!stroke || stroke.points.length < 4) return
-    const points = stroke.points
-    stroke.points = points.slice(-2)
+    if (!stroke || stroke.pending.length < 4) return
+    const points = stroke.pending
+    stroke.pending = points.slice(-2)
     sendStroke(stroke, points)
+  }
+
+  function appendPoint(stroke: ActiveStroke, [x, y]: [number, number]) {
+    if (stroke.path.at(-2) === x && stroke.path.at(-1) === y) return
+    stroke.path.push(x, y)
+    stroke.pending.push(x, y)
   }
 
   function start(event: PointerEvent<HTMLCanvasElement>) {
     if (!writable || active.current || event.button !== 0) return
     event.preventDefault()
     const point = getPoint(event)
-    const stroke = { pointer: event.pointerId, ink, points: point }
+    const stroke = { pointer: event.pointerId, ink, path: [...point], pending: [...point] }
     active.current = stroke
+    setStrokeActive(true)
+    event.currentTarget.focus({ preventScroll: true })
     event.currentTarget.setPointerCapture(event.pointerId)
     sendStroke(stroke, [...point, ...point])
   }
@@ -116,11 +135,11 @@ export function DrawingBoard({ view, session }: { view: RoomSnapshot; session: R
   function move(event: PointerEvent<HTMLCanvasElement>) {
     const stroke = active.current
     if (!stroke || stroke.pointer !== event.pointerId) return
-    stroke.points.push(...getPoint(event))
-    if (stroke.points.length >= 100) {
+    appendPoint(stroke, getPoint(event))
+    if (stroke.pending.length >= 100) {
       if (frame.current !== null) cancelAnimationFrame(frame.current)
       flush()
-    } else if (frame.current === null) {
+    } else if (frame.current === null && stroke.pending.length >= 4) {
       frame.current = requestAnimationFrame(flush)
     }
   }
@@ -128,28 +147,52 @@ export function DrawingBoard({ view, session }: { view: RoomSnapshot; session: R
   function end(event: PointerEvent<HTMLCanvasElement>) {
     const stroke = active.current
     if (!stroke || stroke.pointer !== event.pointerId) return
+    if (event.type === 'pointerup') appendPoint(stroke, getPoint(event))
     if (frame.current !== null) cancelAnimationFrame(frame.current)
-    stroke.points.push(...getPoint(event))
     flush()
+    history.commit({ type: 'stroke', ink: stroke.ink, points: stroke.path })
+    updateHistoryControls()
     stop()
   }
 
+  function restore(direction: 'undo' | 'redo'): boolean {
+    if (!writable || active.current || !history[direction]()) return false
+    for (const packet of history.replay({ gameId: view.gameId, turn: view.turn })) session.draw(packet)
+    updateHistoryControls()
+    return true
+  }
+
+  function clearBoard() {
+    if (!writable || active.current || !history.canClear) return
+    history.commit({ type: 'clear' })
+    session.draw({ type: 'clear', gameId: view.gameId, turn: view.turn })
+    updateHistoryControls()
+  }
+
+  function handleHistoryShortcut(event: KeyboardEvent<HTMLElement>) {
+    if ((!event.ctrlKey && !event.metaKey) || event.altKey) return
+    const key = event.key.toLowerCase()
+    const direction = key === 'z' ? (event.shiftKey ? 'redo' : 'undo') : key === 'y' ? 'redo' : null
+    if (direction && restore(direction)) event.preventDefault()
+  }
+
+  const toolsReady = !strokeActive && historyState.round === roundKey
   const title = playing ? (writable ? '你的词语是「' + view.word + '」' : drawer + ' 正在画图')
     : view.phase === 'reveal' ? '答案是「' + view.word + '」' : view.phase === 'finished' ? '游戏结果' : '画板'
   const info = playing ? (writable ? '用图画给朋友提示。' : '提示 · ' + view.clue + ' 个字')
     : view.phase === 'reveal' ? view.reason + ' 即将进入下一轮。' : ''
 
   return (
-    <section className="board card" aria-labelledby="board-title">
+    <section className="board card" aria-labelledby="board-title" onKeyDown={handleHistoryShortcut}>
       <div className="board-head">
         <div><h2 id="board-title">{title}</h2><p className="detail">{info}</p></div>
         {playing && <span className={'clock' + ((view.remaining ?? 0) <= 10 ? ' low' : '')}>{view.remaining} 秒</span>}
       </div>
       <div className="paper">
         <canvas ref={canvas} id="canvas" width={1080} height={720} aria-label="共享画板"
+          tabIndex={writable ? 0 : undefined}
           className={writable ? 'writable' : ''} onPointerDown={start} onPointerMove={move} onPointerUp={end}
-          onPointerCancel={(event) => { if (event.pointerId === active.current?.pointer) stop() }}
-          onLostPointerCapture={(event) => { if (event.pointerId === active.current?.pointer) stop() }} />
+          onPointerCancel={end} onLostPointerCapture={end} />
         {view.phase === 'lobby' && (
           <div className="board-message">
             <h3>{view.players.length < 2 ? '等待好友加入' : '准备好就开画'}</h3>
@@ -181,9 +224,14 @@ export function DrawingBoard({ view, session }: { view: RoomSnapshot; session: R
             aria-pressed={ink === INKS.length} onClick={() => setBrush({ round: roundKey, ink: ink === INKS.length ? 0 : INKS.length })}>
             橡皮擦
           </button>
-          <button className="btn quiet small" type="button" onClick={() => session.draw({ type: 'clear', gameId: view.gameId, turn: view.turn })}>
-            清空画板
-          </button>
+          <div className="history-tools" role="group" aria-label="画板历史">
+            <button className="btn small" type="button" title="Ctrl/⌘+Z"
+              disabled={!toolsReady || !historyState.undo} onClick={() => restore('undo')}>撤销</button>
+            <button className="btn small" type="button" title="Ctrl/⌘+Shift+Z"
+              disabled={!toolsReady || !historyState.redo} onClick={() => restore('redo')}>重做</button>
+            <button className="btn quiet small" type="button" disabled={!toolsReady || !historyState.clear}
+              onClick={clearBoard}>清空画板</button>
+          </div>
         </div>
       )}
     </section>
